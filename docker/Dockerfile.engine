@@ -1,0 +1,14 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY execution-engine/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY execution-engine/ ./execution-engine
+COPY backend/ ./backend
+COPY db/ ./db
+
+ENV PYTHONPATH=/app/execution-engine:/app/backend
+
+CMD ["python", "execution-engine/runner.py"]

@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: alpha_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: alphatrade
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+
+  redis:
+    image: redis:7-alpine
+    container_name: alpha_redis
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    container_name: alpha_backend
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/alphatrade
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=production-super-secret-jwt-key-2026!
+      - ENCRYPTION_SECRET=production-aes-256-master-key!
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+
+  execution_engine:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.engine
+    container_name: alpha_engine
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgrespassword@postgres:5432/alphatrade
+      - REDIS_URL=redis://redis:6379/0
+      - ENCRYPTION_SECRET=production-aes-256-master-key!
+    depends_on:
+      - postgres
+      - redis
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    container_name: alpha_frontend
+    environment:
+      - NEXT_PUBLIC_API_BASE=http://localhost:8000/api
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:alpine
+    container_name: alpha_nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:
