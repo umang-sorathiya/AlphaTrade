@@ -47,16 +47,22 @@ def decode_access_token(token: str) -> Optional[dict]:
             return None
         b64_header, b64_payload, b64_signature = parts
         
+        def safe_b64decode(s: str) -> bytes:
+            rem = len(s) % 4
+            if rem > 0:
+                s += "=" * (4 - rem)
+            return base64.urlsafe_b64decode(s)
+
         # Verify signature
         signing_input = f"{b64_header}.{b64_payload}".encode("utf-8")
         expected_sig = hmac.new(settings.JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
-        actual_sig = base64.urlsafe_b64decode(b64_signature + "==")
+        actual_sig = safe_b64decode(b64_signature)
         
         if not hmac.compare_digest(expected_sig, actual_sig):
             return None
 
         # Decode payload
-        payload_bytes = base64.urlsafe_b64decode(b64_payload + "==")
+        payload_bytes = safe_b64decode(b64_payload)
         payload = json.loads(payload_bytes)
 
         # Check expiration

@@ -29,6 +29,12 @@ async function apiFetch(endpoint, options = {}) {
       headers,
     });
     if (!res.ok) {
+      if (res.status === 401) {
+        setStoredToken(null);
+        if (typeof window !== "undefined") {
+          window.location.href = "/login";
+        }
+      }
       const err = await res.json().catch(() => ({ detail: "Request failed" }));
       throw new Error(err.detail || `HTTP error ${res.status}`);
     }

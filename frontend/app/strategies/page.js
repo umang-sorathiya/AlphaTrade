@@ -25,6 +25,10 @@ export default function StrategiesPage() {
   const [lotSize, setLotSize] = useState(0.1);
   const [sl, setSl] = useState(0.0);
   const [tp, setTp] = useState(0.0);
+  const [symbol, setSymbol] = useState("XAUUSD");
+  const [timeframe, setTimeframe] = useState("M5");
+  const [slAmount, setSlAmount] = useState(0.0);
+  const [tpAmount, setTpAmount] = useState(0.0);
 
   // Backtest result modal state
   const [backtestResult, setBacktestResult] = useState(null);
@@ -45,6 +49,10 @@ export default function StrategiesPage() {
     setLotSize(0.1);
     setSl(0.0);
     setTp(0.0);
+    setSymbol("XAUUSD");
+    setTimeframe("M5");
+    setSlAmount(0.0);
+    setTpAmount(0.0);
     setShowModal(true);
   };
 
@@ -70,6 +78,10 @@ export default function StrategiesPage() {
     setLotSize(config.lot_size ?? 0.1);
     setSl(config.sl ?? 0.0);
     setTp(config.tp ?? 0.0);
+    setSymbol(config.symbol || "XAUUSD");
+    setTimeframe(config.timeframe || "M5");
+    setSlAmount(config.sl_amount ?? 0.0);
+    setTpAmount(config.tp_amount ?? 0.0);
     setShowModal(true);
   };
 
@@ -108,6 +120,10 @@ export default function StrategiesPage() {
     config.lot_size = Number(lotSize);
     config.sl = Number(sl);
     config.tp = Number(tp);
+    config.symbol = symbol;
+    config.timeframe = timeframe;
+    config.sl_amount = Number(slAmount);
+    config.tp_amount = Number(tpAmount);
 
     try {
       if (editingStrategyId) {
@@ -241,9 +257,9 @@ export default function StrategiesPage() {
                   {strat.strategy_type === "ml_model" && (
                     <p>Model: MeanReversion ML | Conf Threshold: {strat.config.confidence_threshold}</p>
                   )}
-                  {(strat.config.lot_size !== undefined || strat.config.sl !== undefined || strat.config.tp !== undefined) && (
+                  {(strat.config.lot_size !== undefined || strat.config.sl !== undefined || strat.config.tp !== undefined || strat.config.symbol !== undefined || strat.config.timeframe !== undefined || strat.config.sl_amount !== undefined || strat.config.tp_amount !== undefined) && (
                     <div className="pt-1.5 mt-1.5 border-t border-white/5 text-[11px] text-neutral-400">
-                      Lot Size: <span className="text-neutral-200">{strat.config.lot_size ?? "N/A"}</span> | SL: <span className="text-neutral-200">{strat.config.sl ?? 0}</span> | TP: <span className="text-neutral-200">{strat.config.tp ?? 0}</span>
+                      Sym: <span className="text-neutral-200">{strat.config.symbol ?? "XAUUSD"}</span> | TF: <span className="text-neutral-200">{strat.config.timeframe ?? "M5"}</span> | Lot: <span className="text-neutral-200">{strat.config.lot_size ?? "N/A"}</span> | SL: <span className="text-neutral-200">{strat.config.sl_amount ? `$${strat.config.sl_amount}` : (strat.config.sl ?? 0)}</span> | TP: <span className="text-neutral-200">{strat.config.tp_amount ? `$${strat.config.tp_amount}` : (strat.config.tp ?? 0)}</span>
                     </div>
                   )}
                 </div>
@@ -453,6 +469,46 @@ export default function StrategiesPage() {
               )}
 
               <div className="border-t border-white/10 pt-4 space-y-3">
+                <p className="text-xs font-semibold text-neutral-300">Asset & Timeframe Selection</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] text-neutral-400 mb-1">Symbol</label>
+                    <select
+                      value={symbol}
+                      onChange={(e) => setSymbol(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-900 border border-white/10 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="XAUUSD">XAUUSD</option>
+                      <option value="BTCUSD">BTCUSD</option>
+                      <option value="ETHUSD">ETHUSD</option>
+                      <option value="EURUSD">EURUSD</option>
+                      <option value="GBPUSD">GBPUSD</option>
+                      <option value="USDJPY">USDJPY</option>
+                      <option value="NAS100">NAS100</option>
+                      <option value="US30">US30</option>
+                      <option value="US500">US500</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-neutral-400 mb-1">Timeframe</label>
+                    <select
+                      value={timeframe}
+                      onChange={(e) => setTimeframe(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-900 border border-white/10 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="M1">M1</option>
+                      <option value="M5">M5</option>
+                      <option value="M15">M15</option>
+                      <option value="M30">M30</option>
+                      <option value="H1">H1</option>
+                      <option value="H4">H4</option>
+                      <option value="D1">D1</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-white/10 pt-4 space-y-3">
                 <p className="text-xs font-semibold text-neutral-300">Execution Parameters</p>
                 <div className="grid grid-cols-3 gap-3">
                   <div>
@@ -486,6 +542,30 @@ export default function StrategiesPage() {
                       min="0"
                       value={tp}
                       onChange={(e) => setTp(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-900 border border-white/10 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 mt-2">
+                  <div>
+                    <label className="block text-[10px] text-neutral-400 mb-1">Stop Loss (Monetary Risk, e.g. $10)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={slAmount}
+                      onChange={(e) => setSlAmount(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-900 border border-white/10 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-neutral-400 mb-1">Take Profit (Target Profit, e.g. $20)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={tpAmount}
+                      onChange={(e) => setTpAmount(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-neutral-900 border border-white/10 text-white text-xs focus:outline-none focus:border-indigo-500"
                     />
                   </div>

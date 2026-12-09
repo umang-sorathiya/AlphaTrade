@@ -37,6 +37,13 @@ if _HAS_MT5_LIB:
         "1h": mt5.TIMEFRAME_H1,
         "4h": mt5.TIMEFRAME_H4,
         "1d": mt5.TIMEFRAME_D1,
+        "M1": mt5.TIMEFRAME_M1,
+        "M5": mt5.TIMEFRAME_M5,
+        "M15": mt5.TIMEFRAME_M15,
+        "M30": mt5.TIMEFRAME_M30,
+        "H1": mt5.TIMEFRAME_H1,
+        "H4": mt5.TIMEFRAME_H4,
+        "D1": mt5.TIMEFRAME_D1,
     }
 
 import threading
@@ -111,6 +118,36 @@ class DirectMT5Connector:
                 return v
 
         return symbol
+
+    def get_symbol_properties(self, symbol: str) -> Dict[str, Any]:
+        actual_symbol = self.resolve_symbol(symbol)
+        
+        # Simulation / Mock defaults per asset class (or if lib missing/disconnected)
+        sym_upper = actual_symbol.upper()
+        if "XAU" in sym_upper or "GOLD" in sym_upper:
+            fallback = {"tick_size": 0.01, "tick_value": 1.0, "digits": 2}
+        elif "BTC" in sym_upper or "ETH" in sym_upper:
+            fallback = {"tick_size": 0.01, "tick_value": 0.01, "digits": 2}
+        elif "EUR" in sym_upper or "GBP" in sym_upper or "USD" in sym_upper or "JPY" in sym_upper or "/" in sym_upper:
+            fallback = {"tick_size": 0.00001, "tick_value": 1.0, "digits": 5}
+        else:
+            fallback = {"tick_size": 0.1, "tick_value": 0.1, "digits": 1}
+
+        if self.is_mock or not _HAS_MT5_LIB:
+            return fallback
+
+        if not self.ensure_connected():
+            return fallback
+
+        info = mt5.symbol_info(actual_symbol)
+        if not info:
+            return fallback
+
+        return {
+            "tick_size": float(info.trade_tick_size) if info.trade_tick_size else fallback["tick_size"],
+            "tick_value": float(info.trade_tick_value) if info.trade_tick_value else fallback["tick_value"],
+            "digits": int(info.digits) if info.digits is not None else fallback["digits"]
+        }
 
     def validate_connection(self) -> Dict[str, Any]:
         """Validates direct connection to MT5 terminal / broker server."""
@@ -269,7 +306,20 @@ class DirectMT5Connector:
         if not self.ensure_connected():
             return self._generate_simulated_candles(actual_symbol, timeframe, limit)
 
+        # 1. Select the symbol in Market Watch first
+        try:
+            mt5.symbol_select(actual_symbol, True)
+        except Exception as e:
+            logging.debug(f"[Direct MT5 Optional Symbol Select Failed] {e}")
+
         tf = TIMEFRAME_MAP.get(timeframe, mt5.TIMEFRAME_H1)
+
+        # 2. Try to open chart and switch timeframe if possible (Optional, must NEVER block)
+        try:
+            mt5.chart_open(actual_symbol, tf)
+        except Exception as e:
+            logging.debug(f"[Direct MT5 Optional Chart Open Failed] {e}")
+
         rates = mt5.copy_rates_from_pos(actual_symbol, tf, 0, limit)
 
         if rates is None or len(rates) == 0:

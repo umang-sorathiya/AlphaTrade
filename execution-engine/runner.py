@@ -55,6 +55,46 @@ def calculate_sl_tp(entry_price: float, sl_val: float, tp_val: float, side: str)
             
     return round(sl_price, 2), round(tp_price, 2)
 
+def calculate_sl_tp_by_amount(entry_price: float, sl_amount: float, tp_amount: float, side: str, lot_size: float, connector, symbol: str) -> tuple[float, float]:
+    sl_price = 0.0
+    tp_price = 0.0
+
+    # 1. Fetch symbol properties (tick_size, tick_value, digits)
+    props = {"tick_size": 0.01, "tick_value": 1.0, "digits": 2}
+    if hasattr(connector, "get_symbol_properties"):
+        props = connector.get_symbol_properties(symbol)
+    else:
+        # Fallback default heuristics based on symbol name
+        sym_upper = symbol.upper()
+        if "XAU" in sym_upper or "GOLD" in sym_upper:
+            props = {"tick_size": 0.01, "tick_value": 1.0, "digits": 2}
+        elif "BTC" in sym_upper or "ETH" in sym_upper:
+            props = {"tick_size": 0.01, "tick_value": 0.01, "digits": 2}
+        elif "EUR" in sym_upper or "GBP" in sym_upper or "USD" in sym_upper or "JPY" in sym_upper or "/" in sym_upper:
+            props = {"tick_size": 0.00001, "tick_value": 1.0, "digits": 5}
+        else:
+            props = {"tick_size": 0.1, "tick_value": 0.1, "digits": 1}
+
+    tick_size = props.get("tick_size", 0.01)
+    tick_value = props.get("tick_value", 1.0)
+    digits = props.get("digits", 2)
+
+    # Avoid division by zero
+    if tick_value <= 0:
+        tick_value = 1.0
+    if lot_size <= 0:
+        lot_size = 0.1
+
+    if sl_amount and sl_amount > 0:
+        sl_dist = (sl_amount * tick_size) / (tick_value * lot_size)
+        sl_price = (entry_price - sl_dist) if side.lower() == "buy" else (entry_price + sl_dist)
+
+    if tp_amount and tp_amount > 0:
+        tp_dist = (tp_amount * tick_size) / (tick_value * lot_size)
+        tp_price = (entry_price + tp_dist) if side.lower() == "buy" else (entry_price - tp_dist)
+
+    return round(sl_price, digits), round(tp_price, digits)
+
 class ExecutionRunner:
     def __init__(self, user_id: str = "demo-user", redis_host: str = "localhost", redis_port: int = 6379):
         self.user_id = user_id
@@ -156,8 +196,7 @@ class ExecutionRunner:
                                 symbol = row["asset_class"]
 
                         if not symbol:
-                            logging.error(f"[Symbol Resolution Failed] Could not determine symbol for strategy '{row['strategy_name']}' on Account '{row['account_label']}'. Skipping account.")
-                            continue
+                            symbol = "XAUUSD"
                     else:
                         api_k = creds.get("api_key", "demo")
                         api_s = creds.get("api_secret", "demo")
@@ -167,6 +206,12 @@ class ExecutionRunner:
                             symbol = config.get("symbol") or config.get("config", {}).get("symbol")
                         if not symbol:
                             symbol = "BTC/USDT"
+
+                    timeframe = None
+                    if isinstance(config, dict):
+                        timeframe = config.get("timeframe") or config.get("config", {}).get("timeframe")
+                    if not timeframe:
+                        timeframe = "M5"
 
                     if is_new:
                         logging.info(f"[Strategy Added] Strategy '{row['strategy_name']}' loaded for Account '{row['account_label']}' (Symbol: {symbol})")
@@ -178,6 +223,7 @@ class ExecutionRunner:
                         "strategy": strat,
                         "connector": connector,
                         "symbol": symbol,
+                        "timeframe": timeframe,
                         "user_id": row["user_id"],
                         "strategy_name": row["strategy_name"],
                         "strategy_id": row["strategy_id"],
@@ -188,6 +234,7 @@ class ExecutionRunner:
                         "current_position": 0.0 if is_new else existing_link.get("current_position", 0.0),
                         "open_trade_id": None if is_new else existing_link.get("open_trade_id", None),
                         "last_order_bar_ts": None if is_new else existing_link.get("last_order_bar_ts", None),
+                        "last_order_side": None if is_new else existing_link.get("last_order_side", None),
                         "daily_pnl": 0.0 if is_new else existing_link.get("daily_pnl", 0.0),
                         "raw_config": config,
                         "updated_at": row["updated_at"]
@@ -198,6 +245,8 @@ class ExecutionRunner:
                     refreshed_link["max_position_size"] = row["max_position_size"]
                     refreshed_link["max_daily_loss"] = row["max_daily_loss"]
                     refreshed_link["user_id"] = row["user_id"]
+                    refreshed_link["symbol"] = existing_link.get("symbol") or "XAUUSD"
+                    refreshed_link["timeframe"] = existing_link.get("timeframe") or "M5"
                     new_links[link_id] = refreshed_link
 
             except Exception as e:
@@ -425,7 +474,8 @@ class ExecutionRunner:
                     actual_symbol = connector.resolve_symbol(symbol)
 
                 # 4. OHLCV Candle / Market Open Check
-                raw_ohlcv = connector.fetch_ohlcv(actual_symbol, timeframe="1m", limit=50)
+                timeframe = link.get("timeframe", "M5")
+                raw_ohlcv = connector.fetch_ohlcv(actual_symbol, timeframe=timeframe, limit=50)
                 if not raw_ohlcv:
                     logging.info(f"[Execution Engine Skipped] OHLCV fetch returned no bars for symbol '{actual_symbol}' on Account '{link['account_label']}'. Skipping link.")
                     continue
@@ -442,8 +492,9 @@ class ExecutionRunner:
                 # 6. Duplicate Order Guard on Same Candle Bar
                 if signal in (Signal.BUY, Signal.SELL, Signal.CLOSE):
                     if link.get("last_order_bar_ts") == latest_bar.timestamp:
-                        logging.info(f"[Duplicate Order Guard] Strategy '{link['strategy_name']}' generated {signal.value.upper()}, but an order was already executed on candle bar {latest_bar.timestamp}. Skipping duplicate order placement.")
-                        continue
+                        if link.get("last_order_side") == signal.value:
+                            logging.info(f"[Duplicate Order Guard] Strategy '{link['strategy_name']}' generated {signal.value.upper()}, which is the same direction as the last order on candle bar {latest_bar.timestamp}. Skipping duplicate order placement.")
+                            continue
 
                 logging.info(f"[Signal Evaluated] Strategy '{link['strategy_name']}' on {actual_symbol} -> Signal: {signal.value.upper()} (Candle Close: ${latest_bar.close:.2f}, TS: {latest_bar.timestamp})")
 
@@ -500,7 +551,13 @@ class ExecutionRunner:
 
                     sl_val = float(strat_config.get("sl") or strat_config.get("stop_loss") or 0.0)
                     tp_val = float(strat_config.get("tp") or strat_config.get("take_profit") or 0.0)
-                    sl_price, tp_price = calculate_sl_tp(latest_bar.close, sl_val, tp_val, signal.value)
+                    sl_amount = float(strat_config.get("sl_amount") or 0.0)
+                    tp_amount = float(strat_config.get("tp_amount") or 0.0)
+
+                    if sl_amount > 0 or tp_amount > 0:
+                        sl_price, tp_price = calculate_sl_tp_by_amount(latest_bar.close, sl_amount, tp_amount, signal.value, proposed_qty, connector, symbol)
+                    else:
+                        sl_price, tp_price = calculate_sl_tp(latest_bar.close, sl_val, tp_val, signal.value)
 
                 if signal == Signal.BUY:
                     if has_buy:
@@ -579,6 +636,7 @@ class ExecutionRunner:
                             link["current_position"] = proposed_qty
                             link["open_trade_id"] = trade_id
                             link["last_order_bar_ts"] = latest_bar.timestamp
+                            link["last_order_side"] = "buy"
                             logging.info(f"[Order Placed Success] BUY {proposed_qty} {actual_symbol} filled on {link['account_label']} @ ${latest_bar.close:.2f} (Ticket: #{ticket_id})")
                         else:
                             logging.info(f"[Order Skipped - Risk Blocked] BUY order for {actual_symbol} blocked by Risk Manager: {reason}")
@@ -660,6 +718,7 @@ class ExecutionRunner:
                             link["current_position"] = -proposed_qty
                             link["open_trade_id"] = trade_id
                             link["last_order_bar_ts"] = latest_bar.timestamp
+                            link["last_order_side"] = "sell"
                             logging.info(f"[Order Placed Success] SELL {proposed_qty} {actual_symbol} filled on {link['account_label']} @ ${latest_bar.close:.2f} (Ticket: #{ticket_id})")
                         else:
                             logging.info(f"[Order Skipped - Risk Blocked] SELL order for {actual_symbol} blocked by Risk Manager: {reason}")
@@ -688,6 +747,7 @@ class ExecutionRunner:
                         link["current_position"] = 0.0
                         link["open_trade_id"] = None
                         link["last_order_bar_ts"] = latest_bar.timestamp
+                        link["last_order_side"] = "close"
                         logging.info(f"[Order Placed Success] CLOSE filled on {link['account_label']} @ ${latest_bar.close:.2f}")
 
             except Exception as e:
